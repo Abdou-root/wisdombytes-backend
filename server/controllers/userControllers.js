@@ -8,42 +8,26 @@ const { v4: uuid } = require('uuid')
 const User = require('../models/userModel')
 const HttpError = require("../models/errorModel")
 const userOtpVerification = require("../models/otpVerificationModel")
-const nodemailer = require('nodemailer');
 const mongoose = require('mongoose');
 const { validateAvatar } = require('../utils/fileValidation');
 const cloudinary = require('../config/cloudinary');
+const { Resend } = require('resend');
+
+// Initialize Resend for email verification
+const resend = new Resend(process.env.RESEND_API_KEY);
 
 
-// Nodemailer to send email verification 
-let transporter = nodemailer.createTransport({
-    service: 'hotmail',
-    auth: {
-        user: process.env.AUTH_EMAIL,
-        pass: process.env.AUTH_PASS,
-    },
-    // Add connection pooling and rate limiting
-    pool: true,
-    maxConnections: 1,
-    maxMessages: 5, // Max messages per connection
-    rateDelta: 1000, // Time window for rate limiting (1 second)
-    rateLimit: 5, // Max 5 emails per rateDelta
-})
-
-
-const sendOtpVerificationEmail = async ({ _id, email }, res) => {
+const sendOtpVerificationEmail = async ({ _id, email }) => {
     try {
+        // Verify Resend API key is set
+        if (!process.env.RESEND_API_KEY) {
+            console.error('Resend API key not configured');
+            throw new Error('Email service not configured');
+        }
+
         const otp = `${Math.floor(100000 + Math.random() * 900000)}`;
-
-
-        const mailOptions = {
-            from: process.env.AUTH_EMAIL,
-            to: email,
-            subject: "Email Verification",
-            html: `<p>Enter <b>${otp}</b> in the app to verify your email address and complete the signup</p>
-            <p> This code <b> expires in 1 hour</b></p>`,
-
-
-        };
+        
+        // Save OTP to database first
         const salt = await bcrypt.genSalt(10);
         const hashedOTP = await bcrypt.hash(otp, salt);
         const newOtpVerification = new userOtpVerification({
@@ -54,14 +38,28 @@ const sendOtpVerificationEmail = async ({ _id, email }, res) => {
         });
 
         await newOtpVerification.save();
+        console.log(`OTP saved for user ${_id}`);
 
-        await transporter.sendMail(mailOptions);
+        // Send email using Resend (much faster!)
+        const { data, error } = await resend.emails.send({
+            from: 'WisdomBytes <onboarding@resend.dev>', // Use your verified domain or Resend's default
+            to: email,
+            subject: "Email Verification - WisdomBytes",
+            html: `<p>Enter <b>${otp}</b> in the app to verify your email address and complete the signup</p>
+            <p>This code <b>expires in 1 hour</b></p>`,
+        });
 
+        if (error) {
+            console.error('Resend API error:', error);
+            throw new Error(`Failed to send email: ${error.message}`);
+        }
+
+        console.log(`OTP email sent successfully to ${email} via Resend`);
+        return { success: true };
     } catch (error) {
-        res.json({
-            status: "Failed",
-            message: error.message,
-        })
+        console.error('Error sending OTP email:', error.message);
+        console.error('Full error:', error);
+        throw error; // Re-throw so caller can handle
     }
 }
 
@@ -101,11 +99,24 @@ const registerUser = async (req, res, next) => {
         const hashedPassword = await bcrypt.hash(password, salt);
         const newUser = await User.create({ name, email: newEmail, password: hashedPassword });
 
-        await sendOtpVerificationEmail(newUser, res);
+        // Try to send OTP email, but don't fail registration if it fails
+        let emailSent = false;
+        let emailError = null;
+        try {
+            await sendOtpVerificationEmail(newUser);
+            emailSent = true;
+        } catch (emailErr) {
+            console.error('Failed to send OTP email:', emailErr.message);
+            emailError = emailErr.message;
+            // Continue anyway - user can request resend
+        }
+
         res.status(201).json({
             status: "pending",
-            message: `New User ${newUser.email} registered`,
+            message: `New User ${newUser.email} registered${emailSent ? '' : ' (Email sending failed - please use resend)'}`,
             userId: newUser._id.toString(),
+            emailSent: emailSent,
+            ...(emailError && { emailError: 'Email sending failed. Please use resend OTP.' })
         });
 
 
@@ -179,12 +190,19 @@ const resendOTP = async (req, res, next) => {
         }
         
         await userOtpVerification.deleteMany({ userId });
-        sendOtpVerificationEmail({ _id: userId, email }, res);
+        
+        try {
+            await sendOtpVerificationEmail({ _id: userId, email });
+            res.json({
+                status: "Success",
+                message: "OTP sent successfully",
+            });
+        } catch (emailErr) {
+            console.error('Failed to resend OTP:', emailErr.message);
+            return next(new HttpError("Failed to send OTP email. Please check email configuration.", 500));
+        }
     } catch (error) {
-        res.json({
-            status: "Failed",
-            message: error.message,
-        })
+        return next(new HttpError(error.message || "Failed to resend OTP", 500));
     }
 }
 
