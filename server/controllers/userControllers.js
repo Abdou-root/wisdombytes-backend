@@ -239,10 +239,11 @@ const loginUser = async (req, res, next) => {
         const isProduction = process.env.NODE_ENV === 'production';
         const cookieOptions = {
             httpOnly: true,
-            secure: isProduction, // Only send over HTTPS in production
-            sameSite: isProduction ? 'strict' : 'lax', // CSRF protection
+            secure: isProduction, // Must be true for sameSite: 'none'
+            sameSite: isProduction ? 'none' : 'lax', // 'none' for cross-site cookies
             maxAge: 24 * 60 * 60 * 1000, // 24 hours
-            path: '/'
+            path: '/',
+            domain: undefined // Let browser set domain automatically
         };
 
         res.cookie('token', token, cookieOptions);
@@ -264,9 +265,10 @@ const logoutUser = (req, res, next) => {
         res.cookie('token', '', { 
             httpOnly: true, 
             secure: isProduction,
-            sameSite: isProduction ? 'strict' : 'lax',
+            sameSite: isProduction ? 'none' : 'lax', // 'none' for cross-site cookies
             expires: new Date(0), 
-            path: '/' 
+            path: '/',
+            domain: undefined // Let browser set domain automatically
         });
         res.status(200).json({ message: 'Successfully logged out' });
     } catch (error) {

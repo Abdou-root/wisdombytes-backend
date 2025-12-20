@@ -11,6 +11,7 @@ const { notFound, errorHandler } = require('./middleware/errorMiddleware')
 
 
 const app = express();
+app.set('trust proxy', 1); // Trust Railway's proxy
 app.use(cookieParser());
 
 // Request size limits
