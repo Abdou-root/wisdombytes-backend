@@ -16,6 +16,11 @@ const createPost = async (req, res, next) => {
         if (!title || !category || !description || !req.files) {
             return next(new HttpError("Fill in all fields and choose thumbnail", 422))
         }
+
+        if (description.length < 12) {
+            return next(new HttpError("Description must be at least 12 characters", 422))
+        }
+
         const { thumbnail } = req.files;
         
         // Validate thumbnail file
@@ -59,17 +64,15 @@ const createPost = async (req, res, next) => {
                 return next(new HttpError("Post couldn't be created", 422))
             }
             
-            // fetch user and increment post count
-            const currentUser = await User.findById(req.user.id);
-            const userPostCount = currentUser.posts + 1;
-            await User.findByIdAndUpdate(req.user.id, { posts: userPostCount })
+            // Atomically increment post count
+            await User.findByIdAndUpdate(req.user.id, { $inc: { posts: 1 } });
 
             res.status(201).json(newPost)
         } catch (uploadError) {
             return next(new HttpError("File upload failed: " + uploadError.message, 422))
         }
-    } catch ({ error }) {
-        return next(new HttpError(error))
+    } catch (error) {
+        return next(new HttpError(error.message || "Failed to create post"))
     }
 }
 
@@ -145,7 +148,7 @@ const editPost = async (req, res, next) => {
         }
         // get old post from db
         const oldPost = await Post.findById(postId);
-        if (req.user.id == oldPost.creator) {
+        if (req.user.id === oldPost.creator.toString()) {
             if (!req.files) {
                 updatedPost = await Post.findByIdAndUpdate(postId, { title, category, description }, { new: true })
             } else {
@@ -217,7 +220,7 @@ const deletePost = async (req, res, next) => {
         }
         const post = await Post.findById(postId);
 
-        if (req.user.id == post.creator) {
+        if (req.user.id === post.creator.toString()) {
             try {
                 // Delete thumbnail from Cloudinary if it exists
                 if (post.thumbnail && post.thumbnail.includes('cloudinary.com')) {
@@ -228,10 +231,8 @@ const deletePost = async (req, res, next) => {
                 }
                 
                 await Post.findByIdAndDelete(postId);
-                // reduce user posts count
-                const currentUser = await User.findById(req.user.id);
-                const userPostCount = currentUser?.posts - 1;
-                await User.findByIdAndUpdate(req.user.id, { posts: userPostCount })
+                // Atomically decrement post count
+                await User.findByIdAndUpdate(req.user.id, { $inc: { posts: -1 } });
                 res.status(200).json(`Post ${postId} deleted successfully`);
             } catch (error) {
                 return next(new HttpError("Error deleting post: " + error.message, 500))

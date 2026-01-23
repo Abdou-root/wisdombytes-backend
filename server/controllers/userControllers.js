@@ -161,7 +161,7 @@ const verifyOTP = async (req, res, next) => {
         }
 
         await User.updateOne({ _id: objectId }, { verified: true })
-        userOtpVerification.deleteMany({ userId: objectId });
+        await userOtpVerification.deleteMany({ userId: objectId });
         res.json({
             status: "Verified",
             message: "Email verified successfully",
@@ -170,10 +170,7 @@ const verifyOTP = async (req, res, next) => {
 
     catch (error) {
         console.error("Error in verifyOTP:", error);
-        res.json({
-            status: "Failed",
-            message: error.message,
-        })
+        return next(new HttpError(error.message || "Verification failed", 500));
     }
 }
 const resendOTP = async (req, res, next) => {
@@ -393,7 +390,7 @@ const editUser = async (req, res, next) => {
 
         // check if email already exists
         const emailExist = await User.findOne({ email });
-        if (emailExist && (emailExist._id != req.user.id)) {
+        if (emailExist && (emailExist._id.toString() !== req.user.id)) {
             return next(new HttpError("Email already exists", 422))
         }
         // compare curr pwd to db pwd
